@@ -2,7 +2,7 @@ import { useState, useEffect } from 'react';
 import {
     Box, Typography, Button, TextField, MenuItem, Paper, FormControl,
     InputLabel, Select, Table, TableHead, TableRow, TableCell, TableBody, Chip,
-    Alert, Snackbar, TableContainer
+    Alert, Snackbar, TableContainer, Checkbox, FormControlLabel, Dialog, DialogTitle, DialogContent, DialogActions
 } from '@mui/material';
 import { getAssets } from '../services/assetService';
 import { getComponentsByAsset, getFMEARecords } from '../services/fmeaService';
@@ -28,12 +28,14 @@ export default function EventsPage() {
         partsCost: 0,
         laborCost: 0,
         hhTotal: 0,
+        isOutlier: false, // ERRO 4: Outlier Flag
         observations: ''
     });
 
     const [eventsList, setEventsList] = useState<EventRecord[]>([]);
     const [error, setError] = useState<string | null>(null);
     const [success, setSuccess] = useState<string | null>(null);
+    const [rcaAlert, setRcaAlert] = useState(false); // ERRO 6: RCA Trigger
 
     useEffect(() => {
         loadAssets();
@@ -76,6 +78,16 @@ export default function EventsPage() {
 
             if (isNaN(start.getTime())) throw new Error("Data de início inválida");
 
+            // Calculate potential downtime for RCA check
+            let calcDowntime = 0;
+            if (end) {
+                calcDowntime = (end.getTime() - start.getTime()) / (1000 * 60 * 60);
+            }
+
+            // Fetch NPR for RCA check
+            const selectedFmea = fmeaOptions.find(f => f.id === form.fmeaId);
+            const currentNPR = selectedFmea ? selectedFmea.npr : 0;
+
             await addEvent({
                 fmeaId: form.fmeaId,
                 assetId: selectedAsset,
@@ -86,14 +98,21 @@ export default function EventsPage() {
                 partsCost: Number(form.partsCost),
                 laborCost: Number(form.laborCost),
                 totalLaborHours: Number(form.hhTotal),
-                isOutlier: false,
+                isOutlier: form.isOutlier,
                 observations: form.observations,
             }, assetObj.installationDate);
 
             setSuccess("Evento registrado com sucesso!");
             loadHistory();
+
+            // --- ERRO 6: Gatilho de RCA ---
+            // If Downtime > 4h OR NPR > 150
+            if (calcDowntime > 4 || currentNPR > 150) {
+                setRcaAlert(true);
+            }
+
             // Reset crucial fields
-            setForm({ ...form, observations: '', partsCost: 0, laborCost: 0, hhTotal: 0, fmeaId: '' });
+            setForm({ ...form, observations: '', partsCost: 0, laborCost: 0, hhTotal: 0, fmeaId: '', isOutlier: false });
         } catch (e: any) {
             setError(e.message);
         }
@@ -109,6 +128,23 @@ export default function EventsPage() {
             <Snackbar open={!!success} autoHideDuration={6000} onClose={() => setSuccess(null)}>
                 <Alert severity="success">{success}</Alert>
             </Snackbar>
+
+            {/* RCA Trigger Dialog */}
+            <Dialog open={rcaAlert} onClose={() => setRcaAlert(false)}>
+                <DialogTitle color="error">ATENÇÃO: Gatilho de RCA Ativado</DialogTitle>
+                <DialogContent>
+                    <Typography>
+                        Este evento ultrapassou os limites de tolerância (Downtime &gt; 4h ou NPR &gt; 150).
+                        É obrigatória a abertura de uma Análise de Causa Raiz (RCA).
+                    </Typography>
+                </DialogContent>
+                <DialogActions>
+                    <Button onClick={() => setRcaAlert(false)} color="primary">Vou abrir depois</Button>
+                    <Button variant="contained" color="error" onClick={() => { alert("Redirecionando para RCA Wizard..."); setRcaAlert(false); }}>
+                        ABRIR RCA AGORA
+                    </Button>
+                </DialogActions>
+            </Dialog>
 
             <Box display="flex" flexDirection={{ xs: 'column', md: 'row' }} gap={3}>
                 <Box flexBasis={{ xs: '100%', md: '41.6%' }}>
@@ -178,6 +214,12 @@ export default function EventsPage() {
                             </Select>
                         </FormControl>
 
+                        {/* ERRO 4: Outlier Checkbox */}
+                        <FormControlLabel
+                            control={<Checkbox checked={form.isOutlier} onChange={e => setForm({...form, isOutlier: e.target.checked})} />}
+                            label="Marcar como Outlier (Ignorar no Weibull)"
+                        />
+
                         <TextField label="Observações" multiline rows={2} fullWidth margin="normal" value={form.observations} onChange={e => setForm({...form, observations: e.target.value})} />
 
                         <Button variant="contained" fullWidth size="large" onClick={handleSubmit} disabled={fmeaOptions.length === 0}>
@@ -203,7 +245,10 @@ export default function EventsPage() {
                                     {eventsList.map(ev => (
                                         <TableRow key={ev.id}>
                                             <TableCell>{ev.startDate.toLocaleDateString()} {ev.startDate.toLocaleTimeString()}</TableCell>
-                                            <TableCell>{ev.type}</TableCell>
+                                            <TableCell>
+                                                {ev.type}
+                                                {ev.isOutlier && <Chip label="OUTLIER" size="small" color="secondary" sx={{ ml: 1 }} />}
+                                            </TableCell>
                                             <TableCell>{ev.downtime?.toFixed(2)}</TableCell>
                                             <TableCell>
                                                 <Chip label={ev.status} color={ev.status === 'ABERTO' ? 'warning' : 'default'} size="small" />

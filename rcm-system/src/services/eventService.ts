@@ -25,15 +25,26 @@ export const getEvents = async (): Promise<EventRecord[]> => {
 };
 
 export const addEvent = async (event: Omit<EventRecord, 'id' | 'downtime' | 'status'>, assetInstallationDate: Date) => {
+    // --- ERRO 1: Validação de Nó Cego (Crítico) ---
+    if (!event.fmeaId) {
+        throw new Error("Violação de Regra (Nó Cego): É proibido salvar um evento sem um Modo de Falha (FMEA) vinculado.");
+    }
+
+    // --- ERRO 5: Trava Financeira ---
+    // Costs must be explicitly numeric and non-negative.
+    if (event.partsCost === undefined || event.partsCost === null || event.partsCost < 0) {
+        throw new Error("Erro Financeiro: O Custo de Peças é obrigatório (pode ser 0, mas não vazio).");
+    }
+    if (event.laborCost === undefined || event.laborCost === null || event.laborCost < 0) {
+        throw new Error("Erro Financeiro: O Custo de M.O. é obrigatório.");
+    }
+
     // Validations (SRS 3.3.2)
     if (event.startDate < assetInstallationDate) {
-        throw new Error("Data de início anterior à instalação do ativo.");
+        throw new Error("Erro Cronológico: Data de início anterior à instalação do ativo.");
     }
     if (event.endDate && event.endDate <= event.startDate) {
-        throw new Error("Data final deve ser posterior à data inicial.");
-    }
-    if (event.partsCost == null) { // Simple check, TS covers type but runtime needs check
-        throw new Error("Custo de peças obrigatório.");
+        throw new Error("Erro Cronológico: Data final deve ser posterior à data inicial.");
     }
 
     // Downtime Calculation (SRS 2.9 - Logic replicated in Frontend for UX, but Cloud Function should enforce)
